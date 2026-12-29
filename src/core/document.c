@@ -8,11 +8,13 @@
 
 #include <assert.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <dom/functypes.h>
 #include <dom/core/attr.h>
 #include <dom/core/element.h>
 #include <dom/core/document.h>
+#include <dom/core/script.h>
 #include <dom/core/implementation.h>
 
 #include "core/string.h"
@@ -132,6 +134,7 @@ dom_exception _dom_document_initialise(dom_document *doc,
 	}
 
 	doc->nodelists = NULL;
+	memset(doc->found, 0, sizeof(doc->found));
 
 	err = _dom_node_initialise(&doc->base, doc, DOM_DOCUMENT_NODE,
 			name, NULL, NULL, NULL);
@@ -286,6 +289,7 @@ dom_exception _dom_document_initialise(dom_document *doc,
 		return err;
 	}
 
+	doc->mute_mutation = false;
 	doc->dispatching_mutation = 0;
 
 	/* We should not pass a NULL when all things hook up */
@@ -320,6 +324,9 @@ bool _dom_document_finalise(dom_document *doc)
 
 	if (doc->id_name != NULL)
 		dom_string_unref(doc->id_name);
+	for (unsigned int i = 0; i < DOM_FOUND_IDS; i++)
+		if (doc->found[i].id != NULL)
+			dom_string_unref(doc->found[i].id);
 
 	dom_string_unref(doc->uri);
 	dom_string_unref(doc->class_string);
@@ -608,7 +615,7 @@ dom_exception _dom_document_create_processing_instruction(
 dom_exception _dom_document_create_attribute(dom_document *doc,
 		dom_string *name, dom_attr **result)
 {
-	if (_dom_validate_name(name) == false)
+	if (_dom_validate_attribute_name(name) == false)
 		return DOM_INVALID_CHARACTER_ERR;
 
 	return _dom_attr_create(doc, name, NULL, NULL, true, result);
@@ -632,7 +639,7 @@ dom_exception _dom_document_create_entity_reference(dom_document *doc,
 		dom_string *name,
 		dom_entity_reference **result)
 {
-	if (_dom_validate_name(name) == false)
+	if (_dom_validate_attribute_name(name) == false)
 		return DOM_INVALID_CHARACTER_ERR;
 
 	return _dom_entity_reference_create(doc, name, NULL, result);
@@ -783,7 +790,7 @@ dom_exception _dom_document_create_attribute_ns(dom_document *doc,
 	dom_string *prefix, *localname;
 	dom_exception err;
 
-	if (_dom_validate_name(qname) == false)
+	if (_dom_validate_attribute_name(qname) == false)
 		return DOM_INVALID_CHARACTER_ERR;
 
 	/* Validate qname */
@@ -835,6 +842,38 @@ dom_exception _dom_document_get_elements_by_tag_name_ns(
 			result);
 }
 
+uint32_t _dom_id_time;
+
+/* exported function documented in core/document.h */
+bool _dom_is_id(dom_string *name)
+{
+	return dom_string_byte_length(name) == 2 &&
+			memcmp(dom_string_data(name), "id", 2) == 0;
+}
+
+/* exported function documented in core/document.h */
+void _dom_note_ids(dom_node_internal *first, dom_node_internal *last)
+{
+	dom_node_internal *node = first;
+
+	while (node != NULL) {
+		if (node->type == DOM_ELEMENT_NODE &&
+				_dom_element_has_id((dom_element *) node)) {
+			_dom_id_time++;
+			return;
+		}
+		if (node->first_child != NULL) {
+			node = node->first_child;
+			continue;
+		}
+		while (node != last && node->next == NULL)
+			node = node->parent;
+		if (node == last)
+			return;
+		node = node->next;
+	}
+}
+
 /**
  * Retrieve the element that matches the specified ID
  *
@@ -850,10 +889,20 @@ dom_exception _dom_document_get_elements_by_tag_name_ns(
 dom_exception _dom_document_get_element_by_id(dom_document *doc,
 		dom_string *id, dom_element **result)
 {
+	struct dom_found_id *found = &doc->found[dom_string_hash(id) %
+			DOM_FOUND_IDS];
 	dom_node_internal *root;
 	dom_exception err;
 
 	*result = NULL;
+
+	if (found->id != NULL && found->time == _dom_id_time &&
+			dom_string_isequal(found->id, id)) {
+		*result = found->element;
+		if (*result != NULL)
+			dom_node_ref(*result);
+		return DOM_NO_ERR;
+	}
 
 	err = dom_document_get_document_element(doc, (void *) &root);
 	if (err != DOM_NO_ERR)
@@ -861,6 +910,13 @@ dom_exception _dom_document_get_element_by_id(dom_document *doc,
 
 	err = _dom_find_element_by_id(root, id, result);
 	dom_node_unref(root);
+	if (err == DOM_NO_ERR) {
+		if (found->id != NULL)
+			dom_string_unref(found->id);
+		found->id = dom_string_ref(id);
+		found->element = *result;
+		found->time = _dom_id_time;
+	}
 
 	if (*result != NULL)
 		dom_node_ref(*result);
@@ -1376,22 +1432,18 @@ dom_exception _dom_find_element_by_id(dom_node_internal *root,
 		dom_string *id, dom_element **result)
 {
 	dom_node_internal *node = root;
+	dom_string *name = _dom_document_get_id_name(dom_node_get_owner(root));
 
 	*result = NULL;
+	if (name == NULL)
+		return DOM_NO_ERR;
 
 	while (node != NULL) {
 		if (node->type == DOM_ELEMENT_NODE) {
-			dom_string *real_id;
-
-			_dom_element_get_id((dom_element *) node, &real_id);
-			if (real_id != NULL) {
-				if (dom_string_isequal(real_id, id)) {
-					dom_string_unref(real_id);
-					*result = (dom_element *) node;
-					return DOM_NO_ERR;
-				}
-
-				dom_string_unref(real_id);
+			if (_dom_element_is_named((dom_element *) node, name,
+					id)) {
+				*result = (dom_element *) node;
+				return DOM_NO_ERR;
 			}
 		}
 

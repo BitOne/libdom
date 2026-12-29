@@ -144,7 +144,7 @@ dom_exception _dom_namespace_validate_qname(dom_string *qname,
 			return DOM_NO_ERR;
 	}
 
-	if (_dom_validate_name(qname) == false)
+	if (_dom_validate_attribute_name(qname) == false)
 		return DOM_NAMESPACE_ERR;
 
 	len = dom_string_length(qname);

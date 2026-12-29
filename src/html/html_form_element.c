@@ -31,6 +31,15 @@ static const struct dom_element_protected_vtable _protect_vtable = {
 
 static bool _dom_is_form_control(struct dom_node_internal *node, void *ctx);
 
+/** Number of form elements */
+static unsigned int form_count;
+
+/* exported function documented in dom/core/script.h */
+unsigned int dom_script_forms(void)
+{
+	return form_count;
+}
+
 /**
  * Create a dom_html_form_element object
  *
@@ -52,6 +61,7 @@ dom_exception _dom_html_form_element_create(
 	node = (struct dom_node_internal *) *ele;
 	node->base.vtable = &_dom_html_element_vtable;
 	node->vtable = &_protect_vtable;
+	form_count++;
 
 	return _dom_html_form_element_initialise(params, *ele);
 }
@@ -94,6 +104,7 @@ void _dom_html_form_element_destroy(struct dom_html_form_element *ele)
 {
 	_dom_html_form_element_finalise(ele);
 	free(ele);
+	form_count--;
 }
 
 /*------------------------------------------------------------------------*/
@@ -137,6 +148,7 @@ dom_exception _dom_html_form_element_copy(
 		return err;
 	}
 
+	form_count++;
 	*copy = (dom_node_internal *) new_node;
 
 	return DOM_NO_ERR;

@@ -337,12 +337,55 @@ static hubbub_error unref_node(void *parser, void *node)
 	return HUBBUB_OK;
 }
 
+/** Longest text that more text is added to, so that long ones stay fast */
+#define JOINED_TEXT_MAX 65536
+
+/**
+ * Add a text to the text that is last in its parent.
+ *
+ * \param parent  the parent
+ * \param child   the new node
+ * \return the text node that was there, with a reference, or NULL if the new
+ *         node has to go into the tree
+ */
+static struct dom_node *join_text(struct dom_node *parent,
+		struct dom_node *child)
+{
+	struct dom_node *last = NULL;
+	dom_node_type type = 0;
+	dom_string *data = NULL;
+	dom_exception err;
+	uint32_t length = 0;
+
+	if (dom_node_get_node_type(child, &type) != DOM_NO_ERR ||
+			type != DOM_TEXT_NODE ||
+			dom_node_get_last_child(parent, &last) != DOM_NO_ERR ||
+			last == NULL)
+		return NULL;
+	if (dom_node_get_node_type(last, &type) == DOM_NO_ERR &&
+			type == DOM_TEXT_NODE &&
+			dom_characterdata_get_length(last, &length) ==
+			DOM_NO_ERR && length < JOINED_TEXT_MAX &&
+			dom_characterdata_get_data(child, &data) ==
+			DOM_NO_ERR && data != NULL) {
+		err = dom_characterdata_append_data(last, data);
+		dom_string_unref(data);
+		if (err == DOM_NO_ERR)
+			return last;
+	}
+	dom_node_unref(last);
+	return NULL;
+}
+
 static hubbub_error append_child(void *parser, void *parent, void *child,
 		void **result)
 {
 	dom_hubbub_parser *dom_parser = (dom_hubbub_parser *) parser;
 	dom_exception err;
 
+	*result = join_text(parent, child);
+	if (*result != NULL)
+		return HUBBUB_OK;
 	err = dom_node_append_child((struct dom_node *) parent,
 				    (struct dom_node *) child,
 				    (struct dom_node **) result);

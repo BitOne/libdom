@@ -15,6 +15,7 @@
 #include <dom/core/attr.h>
 #include <dom/core/text.h>
 #include <dom/core/document.h>
+#include <dom/core/script.h>
 #include <dom/core/namednodemap.h>
 #include <dom/core/nodelist.h>
 #include <dom/core/implementation.h>
@@ -198,6 +199,13 @@ dom_exception _dom_node_initialise(dom_node_internal *node,
 		node->prefix = NULL;
 
 	node->user_data = NULL;
+	node->script_object = NULL;
+	node->box = NULL;
+	node->changed = 0;
+	node->slot_time = 0;
+	node->shadow = NULL;
+	node->host = NULL;
+	node->slot = NULL;
 
 	node->base.refcnt = 1;
 
@@ -245,6 +253,15 @@ void _dom_node_finalise(dom_node_internal *node)
 	if (node->namespace != NULL) {
 		dom_string_unref(node->namespace);
 		node->namespace = NULL;
+	}
+
+	_dom_slot_time++;
+	if (node->shadow != NULL) {
+		node->shadow->host = NULL;
+		if (node->shadow->base.refcnt > 1)
+			_dom_node_mark_pending(node->shadow);
+		dom_node_unref(node->shadow);
+		node->shadow = NULL;
 	}
 
 	/* Destroy all the child nodes of this node */
@@ -853,9 +870,6 @@ dom_exception _dom_node_insert_before(dom_node_internal *node,
  *                                         ::new_child's parent is readonly,
  *         DOM_NOT_FOUND_ERR               if ::old_child is not a child of
  *                                         ::node,
- *         DOM_NOT_SUPPORTED_ERR           if ::node is of type Document and
- *                                         ::new_child is of type
- *                                         DocumentType or Element.
  *
  * If ::new_child is a DocumentFragment, ::old_child is replaced by all of
  * ::new_child's children.
@@ -870,12 +884,6 @@ dom_exception _dom_node_replace_child(dom_node_internal *node,
 		dom_node_internal **result)
 {
 	dom_node_internal *n;
-
-	/* We don't support replacement of DocumentType or root Elements */
-	if (node->type == DOM_DOCUMENT_NODE && 
-			(new_child->type == DOM_DOCUMENT_TYPE_NODE || 
-			new_child->type == DOM_ELEMENT_NODE))
-		return DOM_NOT_SUPPORTED_ERR;
 
 	/* Ensure that new_child and node are owned by the same document */
 	if (new_child->owner != node->owner)
@@ -955,9 +963,6 @@ dom_exception _dom_node_replace_child(dom_node_internal *node,
  *         DOM_NO_MODIFICATION_ALLOWED_ERR if ::node is readonly
  *         DOM_NOT_FOUND_ERR               if ::old_child is not a child of
  *                                         ::node,
- *         DOM_NOT_SUPPORTED_ERR           if ::node is of type Document and
- *                                         ::new_child is of type
- *                                         DocumentType or Element.
  *
  * The returned node will have its reference count increased. It is
  * the responsibility of the caller to unref the node once it has
@@ -967,12 +972,6 @@ dom_exception _dom_node_remove_child(dom_node_internal *node,
 		dom_node_internal *old_child,
 		dom_node_internal **result)
 {
-	/* We don't support removal of DocumentType or root Element nodes */
-	if (node->type == DOM_DOCUMENT_NODE &&
-			(old_child->type == DOM_DOCUMENT_TYPE_NODE ||
-			old_child->type == DOM_ELEMENT_NODE))
-		return DOM_NOT_SUPPORTED_ERR;
-
 	/* Ensure old_child is a child of node */
 	if (old_child->parent != node)
 		return DOM_NOT_FOUND_ERR;
@@ -1907,6 +1906,13 @@ dom_exception _dom_node_copy_internal(dom_node_internal *old,
 		new->prefix = NULL;
 
 	new->user_data = NULL;
+	new->script_object = NULL;
+	new->box = NULL;
+	new->changed = 0;
+	new->slot_time = 0;
+	new->shadow = NULL;
+	new->host = NULL;
+	new->slot = NULL;
 	new->base.refcnt = 1;
 
 	list_init(&new->pending_list);
@@ -2113,6 +2119,12 @@ dom_exception _dom_node_attach_range(dom_node_internal *first,
 		dom_node_internal *previous, 
 		dom_node_internal *next)
 {
+	const struct dom_script_children change = {
+		.first = (struct dom_node *) first,
+		.last = (struct dom_node *) last,
+		.previous = (struct dom_node *) previous,
+		.next = (struct dom_node *) next,
+	};
 	bool success;
 	dom_node_internal *n;
 
@@ -2126,6 +2138,8 @@ dom_exception _dom_node_attach_range(dom_node_internal *first,
 		return DOM_HIERARCHY_REQUEST_ERR;
 	}
 
+	_dom_slot_time++;
+	_dom_note_ids(first, last);
 	first->previous = previous;
 	last->next = next;
 
@@ -2149,8 +2163,10 @@ dom_exception _dom_node_attach_range(dom_node_internal *first,
 
 	/* Dispatch a DOMSubtreeModified event: we care not if it fails */
 	success = true;
+	dom_script_set_children_change(&change);
 	(void) _dom_dispatch_subtree_modified_event(parent->owner, parent,
 			&success);
+	dom_script_set_children_change(NULL);
 
 	return DOM_NO_ERR;
 }
@@ -2166,6 +2182,10 @@ dom_exception _dom_node_attach_range(dom_node_internal *first,
 dom_exception _dom_node_detach_range(dom_node_internal *first,
 		dom_node_internal *last)
 {
+	const struct dom_script_children change = {
+		.previous = (struct dom_node *) first->previous,
+		.next = (struct dom_node *) last->next,
+	};
 	bool success;
 	dom_node_internal *parent = first->parent;
 	dom_node_internal *n;
@@ -2185,6 +2205,8 @@ dom_exception _dom_node_detach_range(dom_node_internal *first,
 		n->parent = NULL;
 	}
 
+	_dom_slot_time++;
+	_dom_note_ids(first, last);
 	if (first->previous != NULL)
 		first->previous->next = last->next;
 	else
@@ -2200,8 +2222,10 @@ dom_exception _dom_node_detach_range(dom_node_internal *first,
 
 	/* Dispatch a DOMSubtreeModified event: we care not if it fails */
 	success = true;
+	dom_script_set_children_change(&change);
 	(void) _dom_dispatch_subtree_modified_event(parent->owner, parent,
 			&success);
+	dom_script_set_children_change(NULL);
 
 	return DOM_NO_ERR;
 }
@@ -2224,6 +2248,8 @@ void _dom_node_replace(dom_node_internal *old,
 	dom_node_internal *first, *last;
 	dom_node_internal *n;
 
+	_dom_slot_time++;
+	_dom_id_time++;
 	if (replacement->type == DOM_DOCUMENT_FRAGMENT_NODE) {
 		first = replacement->first_child;
 		last = replacement->last_child;
@@ -2484,6 +2510,7 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	dom_document_event_internal *dei = NULL;
 	dom_event_target **targets;
 	uint32_t ntargets, ntargets_allocated, targetnr;
+	bool mutation;
 	void *pw;
 
 	assert(et != NULL);
@@ -2508,7 +2535,8 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	}
 
 	/* Increment semaphore if mutation event (c.f. _dom_node_readonly) */
-	if (_event_is_mutation(doc, evt)) {
+	mutation = _event_is_mutation(doc, evt);
+	if (mutation) {
 		doc->dispatching_mutation++;
 	}
 
@@ -2633,7 +2661,7 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	}
 
 cleanup:
-	if (_event_is_mutation(doc, evt)) {
+	if (mutation) {
 		doc->dispatching_mutation--;
 	}
 

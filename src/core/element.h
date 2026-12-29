@@ -41,6 +41,10 @@ struct dom_element {
 	uint32_t n_classes;
 };
 
+/** Set the document of an element's attributes. */
+void _dom_element_set_owner(struct dom_element *element,
+		struct dom_document *doc);
+
 dom_exception _dom_element_create(struct dom_document *doc,
 		dom_string *name, dom_string *namespace,
 		dom_string *prefix, struct dom_element **result);
@@ -236,8 +240,21 @@ dom_exception _dom_element_copy_internal(dom_element *old,
 #define dom_element_copy_internal(o, n) _dom_element_copy_internal( \
 		(dom_element *) (o), (dom_element *) (n))
 
+/** Whether an element has an id, or may have one. */
+bool _dom_element_has_id(struct dom_element *ele);
+
+/**
+ * Tell if an element has an id.
+ *
+ * \param ele   The element
+ * \param name  Name of the id attribute in the document
+ * \param id    The wanted id
+ */
+bool _dom_element_is_named(struct dom_element *ele, struct dom_string *name,
+		struct dom_string *id);
+
 dom_exception _dom_element_get_id(struct dom_element *ele, dom_string **id);
 
-extern const struct dom_element_vtable _dom_element_vtable;
+extern const struct dom_html_element_vtable _dom_element_vtable;
 
 #endif

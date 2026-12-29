@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include <libwapcaplet/libwapcaplet.h>
 
@@ -24,6 +25,9 @@
 #include "core/attr.h"
 #include "core/document.h"
 #include "core/element.h"
+#include <dom/core/script.h>
+#include <string.h>
+#include "core/string.h"
 #include "core/node.h"
 #include "core/namednodemap.h"
 #include "utils/validate.h"
@@ -32,14 +36,49 @@
 #include "utils/list.h"
 #include "events/mutation_event.h"
 
-const struct dom_element_vtable _dom_element_vtable = {
+/** Tell that an element that is not HTML has no such text. */
+static dom_exception plain_get(struct dom_html_element *element,
+		dom_string **value)
+{
+	UNUSED(element);
+	*value = NULL;
+	return DOM_NO_ERR;
+}
+
+/** Refuse to set a text that only HTML elements have. */
+static dom_exception plain_set(struct dom_html_element *element,
+		dom_string *value)
+{
+	UNUSED(element);
+	UNUSED(value);
+	return DOM_NOT_SUPPORTED_ERR;
+}
+
+/** Tell that an element is not an HTML element. */
+static dom_exception plain_tag_type(const struct dom_html_element *element,
+		dom_html_element_type *type)
+{
+	UNUSED(element);
+	*type = DOM_HTML_ELEMENT_TYPE__UNKNOWN;
+	return DOM_NO_ERR;
+}
+
+/*
+ * The elements of an XML document can move to an HTML document, where the
+ * functions of HTML elements are called for them too.
+ */
+const struct dom_html_element_vtable _dom_element_vtable = {
 	{
 		{
-			DOM_NODE_EVENT_TARGET_VTABLE
+			{
+				DOM_NODE_EVENT_TARGET_VTABLE
+			},
+			DOM_NODE_VTABLE_ELEMENT
 		},
-		DOM_NODE_VTABLE_ELEMENT
+		DOM_ELEMENT_VTABLE
 	},
-	DOM_ELEMENT_VTABLE
+	plain_get, plain_set, plain_get, plain_set, plain_get, plain_set,
+	plain_get, plain_set, plain_get, plain_set, plain_tag_type
 };
 
 static const struct dom_element_protected_vtable element_protect_vtable = {
@@ -57,8 +96,130 @@ typedef struct dom_attr_list {
 
 	struct dom_string *name;
 	struct dom_string *namespace;
+	struct lwc_string_s *key;	/**< The interned name, name owns it */
 } dom_attr_list;
 
+
+/* exported function documented in core/element.h */
+void _dom_element_set_owner(struct dom_element *element,
+		struct dom_document *doc)
+{
+	struct dom_attr_list *a = element->attributes;
+
+	if (a == NULL)
+		return;
+	do {
+		dom_script_adopt(doc, (struct dom_node *)a->attr);
+		a = (struct dom_attr_list *)a->list.next;
+	} while (a != element->attributes);
+}
+
+/* exported function documented in core/element.h */
+bool _dom_element_has_id(struct dom_element *ele)
+{
+	struct dom_attr_list *a = ele->attributes;
+
+	if (ele->id_name != NULL)
+		return true;
+	if (a == NULL)
+		return false;
+	do {
+		if (_dom_is_id(a->name))
+			return true;
+		a = (struct dom_attr_list *)a->list.next;
+	} while (a != ele->attributes);
+	return false;
+}
+
+/* exported function documented in core/element.h */
+bool _dom_element_is_named(struct dom_element *ele, struct dom_string *name,
+		struct dom_string *id)
+{
+	struct dom_attr_list *a = ele->attributes;
+	dom_string *own, *value;
+	bool same;
+
+	if (ele->id_name != NULL) {
+		if (_dom_element_get_id(ele, &own) != DOM_NO_ERR ||
+				own == NULL)
+			return false;
+		same = dom_string_isequal(own, id);
+		dom_string_unref(own);
+		return same;
+	}
+	if (a == NULL)
+		return false;
+	do {
+		if (a->namespace == NULL && (a->name == name ||
+				dom_string_isequal(a->name, name))) {
+			value = ((dom_node_internal *)a->attr)->value;
+			return value != NULL && dom_string_isequal(value, id);
+		}
+		a = (struct dom_attr_list *)a->list.next;
+	} while (a != ele->attributes);
+	return false;
+}
+
+/* exported function documented in dom/core/script.h */
+struct dom_string *dom_script_attribute(struct dom_element *element,
+		const char *name, size_t length)
+{
+	struct dom_attr_list *a = element->attributes;
+
+	if (a == NULL)
+		return NULL;
+	do {
+		if (_dom_string_has_text(a->name, name, length))
+			return ((dom_node_internal *)a->attr)->value;
+		a = (struct dom_attr_list *)a->list.next;
+	} while (a != element->attributes);
+	return NULL;
+}
+
+/* exported function documented in dom/core/script.h */
+struct dom_string *dom_script_attribute_key(struct dom_element *element,
+		const struct lwc_string_s *key)
+{
+	struct dom_attr_list *a = element->attributes;
+
+	if (a == NULL)
+		return NULL;
+	do {
+		if (a->key == key)
+			return ((dom_node_internal *)a->attr)->value;
+		a = (struct dom_attr_list *)a->list.next;
+	} while (a != element->attributes);
+	return NULL;
+}
+
+/* exported function documented in dom/core/script.h */
+bool dom_script_has_class(struct dom_element *element,
+		const struct lwc_string_s *key)
+{
+	uint32_t i;
+
+	for (i = 0; i < element->n_classes; i++)
+		if (element->classes[i] == key)
+			return true;
+	return false;
+}
+
+/* exported function documented in dom/core/script.h */
+bool dom_script_lacks_attribute(struct dom_element *element,
+		const char *name, size_t length)
+{
+	struct dom_attr_list *a = element->attributes;
+
+	if (a == NULL)
+		return true;
+	do {
+		if (dom_string_byte_length(a->name) == length && strncasecmp(
+				dom_string_data(a->name), name, length) == 0)
+			return false;
+		a = (struct dom_attr_list *)a->list.next;
+	} while (a != element->attributes);
+	return true;
+}
 
 /**
  * Destroy element's class cache
@@ -81,6 +242,12 @@ static void _dom_element_destroy_classes(struct dom_element *ele)
 }
 
 
+/** Tell if a character separates classes. */
+static bool is_space(char c)
+{
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
 /**
  * Create element's class cache from class attribute value
  *
@@ -101,12 +268,12 @@ static dom_exception _dom_element_create_classes(struct dom_element *ele,
 
 	/* Count number of classes */
 	for (pos = value; *pos != '\0'; ) {
-		if (*pos != ' ') {
-			while (*pos != ' ' && *pos != '\0')
+		if (is_space(*pos) == false) {
+			while (is_space(*pos) == false && *pos != '\0')
 				pos++;
 			n_classes++;
 		} else {
-			while (*pos == ' ')
+			while (is_space(*pos))
 				pos++;
 		}
 	}
@@ -119,16 +286,16 @@ static dom_exception _dom_element_create_classes(struct dom_element *ele,
 
 		for (pos = value, n_classes = 0;
 				*pos != '\0'; ) {
-			if (*pos != ' ') {
+			if (is_space(*pos) == false) {
 				const char *s = pos;
-				while (*pos != ' ' && *pos != '\0')
+				while (is_space(*pos) == false && *pos != '\0')
 					pos++;
 				if (lwc_intern_string(s, pos - s, 
 						&classes[n_classes++]) !=
 						lwc_error_ok)
 					goto error;
 			} else {
-				while (*pos == ' ')
+				while (is_space(*pos))
 					pos++;
 			}
 		}
@@ -171,6 +338,8 @@ static void _dom_element_attr_list_node_unlink(dom_attr_list *n)
 		return;
 
 	list_del(&n->list);
+	if (_dom_is_id(n->name))
+		_dom_id_time++;
 }
 
 /**
@@ -331,6 +500,11 @@ static dom_attr_list * _dom_element_attr_list_node_create(dom_attr *attr,
 	new_list_node->attr = attr;
 	new_list_node->name = name;
 	new_list_node->namespace = namespace;
+	if (dom_string_intern(name, &new_list_node->key) != DOM_NO_ERR) {
+		free(new_list_node);
+		return NULL;
+	}
+	lwc_string_unref(new_list_node->key);
 
 	a = (dom_node_internal *) attr;
 	doc = a->owner;
@@ -352,6 +526,9 @@ static dom_attr_list * _dom_element_attr_list_node_create(dom_attr *attr,
 
 		dom_string_unref(value);
 	}
+
+	if (_dom_is_id(name))
+		_dom_id_time++;
 
 	return new_list_node;
 }
@@ -420,6 +597,7 @@ static dom_attr_list *_dom_element_attr_list_node_clone(dom_attr_list *n,
 
 	if (n->name != NULL)
 		new_list_node->name = dom_string_ref(n->name);
+	new_list_node->key = n->key;
 
 	if (n->namespace != NULL)
 		new_list_node->namespace = dom_string_ref(n->namespace);
@@ -525,6 +703,7 @@ static struct nnm_operation attributes_opt = {
 	attributes_equal
 };
 
+
 /*----------------------------------------------------------------------*/
 /* Constructors and Destructors */
 
@@ -597,6 +776,8 @@ dom_exception _dom_element_initialise(struct dom_document *doc,
 		free(el);
 		return err;
 	}
+
+	dom_script_note_name(DOM_SCRIPT_ELEMENTS, name);
 
 	/* Perform our type-specific initialisation */
 	el->id_ns = NULL;
@@ -871,7 +1052,7 @@ dom_exception _dom_element_set_attribute_ns(struct dom_element *element,
 	dom_string *localname;
 	dom_string *prefix;
 
-	if (_dom_validate_name(qname) == false)
+	if (_dom_validate_attribute_name(qname) == false)
 		return DOM_INVALID_CHARACTER_ERR;
 
 	err = _dom_namespace_validate_qname(qname, namespace);
@@ -1626,6 +1807,23 @@ dom_exception _dom_element_get_attr(struct dom_element *element,
 	return err;
 }
 
+/** Tell that an attribute of an element has changed. */
+static dom_exception attribute_has_changed(struct dom_document *doc,
+		dom_node_internal *e, dom_string *name, dom_string *old)
+{
+	const struct dom_script_attribute_change change = {
+		.node = (struct dom_node *) e, .name = name, .old = old
+	};
+	dom_exception err;
+	bool success = true;
+
+	dom_script_set_attribute_change(&change);
+	err = _dom_dispatch_subtree_modified_event(doc,
+			(dom_event_target *) e, &success);
+	dom_script_set_attribute_change(NULL);
+	return err;
+}
+
 /**
  * The internal helper function for setAttribute and setAttributeNS.
  *
@@ -1642,8 +1840,10 @@ dom_exception _dom_element_set_attr(struct dom_element *element,
 	dom_node_internal *e = (dom_node_internal *) element;
 	dom_exception err;
 
-	if (_dom_validate_name(name) == false)
+	if (_dom_validate_attribute_name(name) == false)
 		return DOM_INVALID_CHARACTER_ERR;
+
+	_dom_slot_time++;
 
 	/* Ensure element can be written */
 	if (_dom_node_readonly(e))
@@ -1668,17 +1868,29 @@ dom_exception _dom_element_set_attr(struct dom_element *element,
 		err = _dom_dispatch_attr_modified_event(doc, e, old, value,
 				match->attr, name, DOM_MUTATION_MODIFICATION,
 				&success);
-		dom_string_unref(old);
-		if (err != DOM_NO_ERR)
+		if (err != DOM_NO_ERR) {
+			dom_string_unref(old);
 			return err;
+		}
 
 		err = dom_attr_set_value(match->attr, value);
-		if (err != DOM_NO_ERR)
+		if (err != DOM_NO_ERR) {
+			dom_string_unref(old);
 			return err;
+		}
 
-		success = true;
-		err = _dom_dispatch_subtree_modified_event(doc,
-				(dom_event_target *) e, &success);
+		if (namespace == NULL && dom_string_isequal(name,
+				e->owner->class_string)) {
+			err = _dom_element_create_classes(element,
+					dom_string_data(value));
+			if (err != DOM_NO_ERR) {
+				dom_string_unref(old);
+				return err;
+			}
+		}
+
+		err = attribute_has_changed(doc, e, name, old);
+		dom_string_unref(old);
 		if (err != DOM_NO_ERR)
 			return err;
 	} else {
@@ -1745,9 +1957,7 @@ dom_exception _dom_element_set_attr(struct dom_element *element,
 		dom_node_unref(attr);
 		dom_node_remove_pending(attr);
 
-		success = true;
-		err = _dom_dispatch_subtree_modified_event(doc,
-				(dom_event_target *) element, &success);
+		err = attribute_has_changed(doc, e, name, NULL);
 		if (err != DOM_NO_ERR)
 			return err;
 	}
@@ -1769,6 +1979,8 @@ dom_exception _dom_element_remove_attr(struct dom_element *element,
 	dom_attr_list *match;
 	dom_exception err;
 	dom_node_internal *e = (dom_node_internal *) element;
+
+	_dom_slot_time++;
 
 	/* Ensure element can be written to */
 	if (_dom_node_readonly(e))
@@ -1816,15 +2028,15 @@ dom_exception _dom_element_remove_attr(struct dom_element *element,
 			return err;
 		err = _dom_dispatch_attr_modified_event(doc, e, old, NULL, a,
 				name, DOM_MUTATION_REMOVAL, &success);
-		dom_string_unref(old);
 		/* Release the reference */
 		dom_node_unref(a);
-		if (err != DOM_NO_ERR)
+		if (err != DOM_NO_ERR) {
+			dom_string_unref(old);
 			return err;
+		}
 
-		success = true;
-		err = _dom_dispatch_subtree_modified_event(doc,
-				(dom_event_target *) e, &success);
+		err = attribute_has_changed(doc, e, name, old);
+		dom_string_unref(old);
 		if (err != DOM_NO_ERR)
 			return err;
 	}
@@ -1898,6 +2110,8 @@ dom_exception _dom_element_set_attr_node(struct dom_element *element,
 	bool success = true;
 
 	/** \todo validate name */
+
+	_dom_slot_time++;
 
 	/* Ensure element and attribute belong to the same document */
 	if (e->owner != attr_node->owner)
@@ -2055,6 +2269,8 @@ dom_exception _dom_element_remove_attr_node(struct dom_element *element,
 	struct dom_document *doc;
 	dom_string *old = NULL;
 	
+	_dom_slot_time++;
+
 	/* Ensure element can be written to */
 	if (_dom_node_readonly(e))
 		return DOM_NO_MODIFICATION_ALLOWED_ERR;
@@ -2174,6 +2390,8 @@ dom_exception _dom_element_set_id_attr(struct dom_element *element,
 {
 	
 	dom_attr_list *match;
+
+	_dom_id_time++;
 
 	/* Ensure element can be written to */
 	if (_dom_node_readonly(&element->base))

@@ -35,6 +35,16 @@
 
 struct dom_doc_nl;
 
+/** An element that was found by its id. */
+struct dom_found_id {
+	dom_string *id;		/**< The id, or NULL */
+	dom_element *element;	/**< The element, or NULL if there is none */
+	uint32_t time;		/**< The answer is right until a change */
+};
+
+/** Number of elements found by id that are remembered */
+#define DOM_FOUND_IDS 64
+
 /**
  * DOM document
  * This should be protected, because later the HTMLDocument will inherit from
@@ -42,6 +52,9 @@ struct dom_doc_nl;
  */
 struct dom_document {
 	dom_node_internal base;		/**< Base node */
+
+	struct dom_found_id found[DOM_FOUND_IDS];
+			/**< Last answers for ids, by hash */
 
 	struct dom_doc_nl *nodelists;	/**< List of active nodelists */
 
@@ -70,6 +83,8 @@ struct dom_document {
 	dom_string *_memo_domattrmodified; /**< DOMAttrModified */
 	dom_string *_memo_domcharacterdatamodified; /**< DOMCharacterDataModified */
 	dom_string *_memo_domsubtreemodified; /**< DOMSubtreeModified */
+
+	bool mute_mutation;	/**< Do not send mutation events */
 
 	uint32_t dispatching_mutation; /**< Mutation event semaphore */
 };
@@ -278,5 +293,14 @@ dom_exception _dom_find_element_by_id(dom_node_internal *root,
 void _dom_document_set_id_name(dom_document *doc, dom_string *name);
 
 #define _dom_document_get_id_name(d) (d->id_name)
+
+/** Changes when an element with an id may come, go or get another id */
+extern uint32_t _dom_id_time;
+
+/** Whether a string is the name of the id attribute. */
+bool _dom_is_id(dom_string *name);
+
+/** Note that nodes come or go, with what is in them. */
+void _dom_note_ids(dom_node_internal *first, dom_node_internal *last);
 
 #endif

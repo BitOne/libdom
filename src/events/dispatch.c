@@ -8,10 +8,22 @@
 #include <assert.h>
 
 #include "core/document.h"
+#include <dom/core/script.h>
+
 #include "events/dispatch.h"
 #include "events/mutation_event.h"
 
 #include "utils/utils.h"
+
+/** Whether a node is part of its document. */
+static bool is_connected(dom_event_target *et)
+{
+	struct dom_node *n = (struct dom_node *)et, *outer;
+
+	while ((outer = dom_script_outer(n)) != NULL)
+		n = outer;
+	return dom_script_type(n) == DOM_DOCUMENT_NODE;
+}
 
 /**
  * Dispatch a DOMNodeInserted/DOMNodeRemoved event
@@ -30,6 +42,11 @@ dom_exception __dom_dispatch_node_change_event(dom_document *doc,
 	struct dom_mutation_event *evt;
 	dom_string *type = NULL;
 	dom_exception err;
+
+	*success = true;
+	if (change != DOM_MUTATION_ADDITION || doc->mute_mutation ||
+			is_connected(et) == false)
+		return DOM_NO_ERR;
 
 	err = _dom_mutation_event_create(&evt);
 	if (err != DOM_NO_ERR)
@@ -73,37 +90,8 @@ cleanup:
 dom_exception __dom_dispatch_node_change_document_event(dom_document *doc,
 		dom_event_target *et, dom_mutation_type change, bool *success)
 {
-	struct dom_mutation_event *evt;
-	dom_string *type = NULL;
-	dom_exception err;
-
-	err = _dom_mutation_event_create(&evt);
-	if (err != DOM_NO_ERR)
-		return err;
-
-	if (change == DOM_MUTATION_ADDITION) {
-		type = dom_string_ref(doc->_memo_domnodeinsertedintodocument);
-	} else if (change == DOM_MUTATION_REMOVAL) {
-		type = dom_string_ref(doc->_memo_domnoderemovedfromdocument);
-	} else {
-		assert("Should never be here" == NULL);
-	}
-
-	/* Initialise the event with corresponding parameters */
-	err = dom_mutation_event_init(evt, type, true, false, NULL,
-			NULL, NULL, NULL, change);
-	dom_string_unref(type);
-	if (err != DOM_NO_ERR)
-		goto cleanup;
-
-	err = dom_event_target_dispatch_event(et, evt, success);
-	if (err != DOM_NO_ERR)
-		goto cleanup;
-	
-cleanup:
-	dom_event_unref(evt);
-
-	return err;
+	*success = true;
+	return DOM_NO_ERR;
 }
 
 /**
@@ -124,30 +112,8 @@ dom_exception __dom_dispatch_attr_modified_event(dom_document *doc,
 		dom_event_target *related, dom_string *attr_name, 
 		dom_mutation_type change, bool *success)
 {
-	struct dom_mutation_event *evt;
-	dom_string *type = NULL;
-	dom_exception err;
-
-	err = _dom_mutation_event_create(&evt);
-	if (err != DOM_NO_ERR)
-		return err;
-	
-	type = dom_string_ref(doc->_memo_domattrmodified);
-
-	/* Initialise the event with corresponding parameters */
-	err = dom_mutation_event_init(evt, type, true, false, related, 
-			prev, new, attr_name, change);
-	dom_string_unref(type);
-	if (err != DOM_NO_ERR) {
-		goto cleanup;
-	}
-
-	err = dom_event_target_dispatch_event(et, evt, success);
-
-cleanup:
-	dom_event_unref(evt);
-
-	return err;
+	*success = true;
+	return DOM_NO_ERR;
 }
 
 /**
@@ -168,29 +134,8 @@ dom_exception __dom_dispatch_characterdata_modified_event(
 		dom_document *doc, dom_event_target *et,
 		dom_string *prev, dom_string *new, bool *success)
 {
-	struct dom_mutation_event *evt;
-	dom_string *type = NULL;
-	dom_exception err;
-
-	err = _dom_mutation_event_create(&evt);
-	if (err != DOM_NO_ERR)
-		return err;
-	
-	type = dom_string_ref(doc->_memo_domcharacterdatamodified);
-
-	err = dom_mutation_event_init(evt, type, true, false, et, prev, 
-			new, NULL, DOM_MUTATION_MODIFICATION);
-	dom_string_unref(type);
-	if (err != DOM_NO_ERR) {
-		goto cleanup;
-	}
-
-	err = dom_event_target_dispatch_event(et, evt, success);
-
-cleanup:
-	dom_event_unref(evt);
-
-	return err;
+	*success = true;
+	return DOM_NO_ERR;
 }
 
 /**
@@ -207,6 +152,12 @@ dom_exception __dom_dispatch_subtree_modified_event(dom_document *doc,
 	struct dom_mutation_event *evt;
 	dom_string *type = NULL;
 	dom_exception err;
+
+	*success = true;
+	if (et != NULL)
+		dom_script_change((struct dom_node *)et);
+	if (et == NULL || doc->mute_mutation || is_connected(et) == false)
+		return DOM_NO_ERR;
 
 	err = _dom_mutation_event_create(&evt);
 	if (err != DOM_NO_ERR)

@@ -37,5 +37,13 @@ enum dom_whitespace_op {
 dom_exception dom_string_whitespace_op(dom_string *s,
 		enum dom_whitespace_op op, dom_string **ret);
 
+/** Tell if a string is the same as some text
+ *
+ * \param str	The string, not NULL
+ * \param s	The text
+ * \param len	Length of the text in bytes
+ */
+bool _dom_string_has_text(const dom_string *str, const char *s, size_t len);
+
 #endif
 

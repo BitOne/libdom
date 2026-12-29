@@ -5,6 +5,7 @@
  * Copyright 2009 Bo Yang <struggleyb.nku@gmail.com>
  */
 
+#include <string.h>
 #include <assert.h>
 #include <stdlib.h>
 
@@ -888,6 +889,28 @@ dom_exception _dom_html_document_create_element(dom_document *doc,
 			(dom_html_element **)result);
 }
 
+/** Whether elements of a namespace are HTML elements. */
+static bool is_html_namespace(dom_string *namespace)
+{
+	static const char html[] = "http://www.w3.org/1999/xhtml";
+
+	return namespace != NULL && dom_string_byte_length(namespace) ==
+			sizeof(html) - 1 && memcmp(dom_string_data(namespace),
+			html, sizeof(html) - 1) == 0;
+}
+
+/** Whether an element is the style element of SVG, which HTML treats alike. */
+static bool is_svg_style(dom_string *namespace, dom_string *name)
+{
+	static const char svg[] = "http://www.w3.org/2000/svg";
+
+	return namespace != NULL && dom_string_byte_length(name) == 5 &&
+			memcmp(dom_string_data(name), "style", 5) == 0 &&
+			dom_string_byte_length(namespace) == sizeof(svg) - 1 &&
+			memcmp(dom_string_data(namespace), svg,
+			sizeof(svg) - 1) == 0;
+}
+
 dom_exception _dom_html_document_create_element_ns(dom_document *doc,
 		dom_string *namespace, dom_string *qname,
 		dom_element **result)
@@ -903,8 +926,23 @@ dom_exception _dom_html_document_create_element_ns(dom_document *doc,
 	}
 
 	/* Attempt to create element */
-	err = _dom_html_document_create_element_internal(html, localname,
-			namespace, prefix, (dom_html_element **)result);
+	if (is_html_namespace(namespace)) {
+		err = _dom_html_document_create_element_internal(html,
+				localname, namespace, prefix,
+				(dom_html_element **)result);
+	} else {
+		struct dom_html_element_create_params params = {
+			.type = is_svg_style(namespace, localname) ?
+					DOM_HTML_ELEMENT_TYPE_STYLE :
+					DOM_HTML_ELEMENT_TYPE__UNKNOWN,
+			.doc = html,
+			.name = localname,
+			.namespace = namespace,
+			.prefix = prefix,
+		};
+		err = _dom_html_element_create(&params,
+				(dom_html_element **)result);
+	}
 
 	/* Tidy up */
 	dom_string_unref(localname);

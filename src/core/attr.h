@@ -48,6 +48,8 @@ dom_exception _dom_attr_is_id(struct dom_attr *attr, bool *result);
 	_dom_attr_is_id
 
 /* Overloading dom_node functions */
+dom_exception _dom_attr_set_text_content(dom_node_internal *node,
+		dom_string *content);
 dom_exception _dom_attr_get_node_value(dom_node_internal *node,
 		dom_string **result);
 dom_exception _dom_attr_clone_node(dom_node_internal *node, bool deep,
@@ -90,8 +92,8 @@ dom_exception _dom_attr_lookup_namespace(dom_node_internal *node,
 	_dom_node_has_attributes, \
 	_dom_node_get_base, \
 	_dom_node_compare_document_position, \
-	_dom_node_get_text_content, \
-	_dom_node_set_text_content, \
+	_dom_attr_get_node_value, /*overload*/\
+	_dom_attr_set_text_content, /*overload*/\
 	_dom_node_is_same, \
 	_dom_attr_lookup_prefix, /*overload*/\
 	_dom_attr_is_default_namespace, /*overload*/\

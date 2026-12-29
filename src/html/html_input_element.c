@@ -65,6 +65,7 @@ dom_exception _dom_html_input_element_initialise(
 	ele->default_checked_set = false;
 	ele->default_value = NULL;
 	ele->default_value_set = false;
+	ele->value = NULL;
 	ele->checked = false;
 	ele->checked_set = false;
 
@@ -81,6 +82,10 @@ void _dom_html_input_element_finalise(struct dom_html_input_element *ele)
 	if (ele->default_value != NULL) {
 		dom_string_unref(ele->default_value);
 		ele->default_value = NULL;
+	}
+	if (ele->value != NULL) {
+		dom_string_unref(ele->value);
+		ele->value = NULL;
 	}
 
 	_dom_html_element_finalise(&ele->base);
@@ -185,8 +190,9 @@ dom_exception dom_html_input_element_get_checked(dom_html_input_element *ele,
 dom_exception dom_html_input_element_set_checked(dom_html_input_element *ele,
 		bool checked)
 {
-	return dom_html_element_set_bool_property(&ele->base, "checked",
-			SLEN("checked"), checked);
+	ele->checked = checked;
+	ele->checked_set = true;
+	return DOM_NO_ERR;
 }
 
 /**
@@ -344,6 +350,7 @@ dom_exception _dom_html_input_element_copy_internal(
 	new->default_value = old->default_value == NULL ?
 			NULL : dom_string_ref(old->default_value);
 	new->default_value_set = old->default_value_set;
+	new->value = old->value == NULL ? NULL : dom_string_ref(old->value);
 	new->checked = old->checked;
 	new->checked_set = old->checked_set;
 
@@ -398,7 +405,45 @@ SIMPLE_GET_SET(name);
 SIMPLE_GET_SET(src);
 SIMPLE_GET(type);
 SIMPLE_GET_SET(use_map);
-SIMPLE_GET_SET(value);
+
+/**
+ * Get the current value
+ *
+ * \param ele    The input element
+ * \param value  Pointer to location to receive the value
+ * \return DOM_NO_ERR on success, appropriate dom_exception on failure.
+ */
+dom_exception dom_html_input_element_get_value(dom_html_input_element *ele,
+		dom_string **value)
+{
+	dom_html_document *html = (dom_html_document *)
+			((struct dom_node_internal *)ele)->owner;
+
+	if (ele->value != NULL) {
+		*value = dom_string_ref(ele->value);
+		return DOM_NO_ERR;
+	}
+	return dom_element_get_attribute(ele, html->memoised[hds_value],
+			value);
+}
+
+/**
+ * Set the current value, which does not change the attribute
+ *
+ * \param ele    The input element
+ * \param value  New value, or NULL to use the attribute again
+ * \return DOM_NO_ERR on success, appropriate dom_exception on failure.
+ */
+dom_exception dom_html_input_element_set_value(dom_html_input_element *ele,
+		dom_string *value)
+{
+	if (value != NULL)
+		dom_string_ref(value);
+	if (ele->value != NULL)
+		dom_string_unref(ele->value);
+	ele->value = value;
+	return DOM_NO_ERR;
+}
 
 dom_exception dom_html_input_element_get_size(
 	dom_html_input_element *input, dom_ulong *size)

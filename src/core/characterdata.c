@@ -10,6 +10,7 @@
 #include <stdlib.h>
 
 #include <dom/core/characterdata.h>
+#include <dom/core/script.h>
 #include <dom/core/string.h>
 #include <dom/events/events.h>
 
@@ -31,6 +32,19 @@ const struct dom_characterdata_vtable characterdata_vtable = {
 	DOM_CHARACTERDATA_VTABLE
 };
 
+
+/** Tell that the text in the parent of a node changed. */
+static dom_exception parent_modified(struct dom_document *doc,
+		struct dom_node_internal *c, bool *success)
+{
+	const struct dom_script_children change = { NULL, NULL, NULL, NULL };
+	dom_exception err;
+
+	dom_script_set_children_change(&change);
+	err = _dom_dispatch_subtree_modified_event(doc, c->parent, success);
+	dom_script_set_children_change(NULL);
+	return err;
+}
 
 /* Create a DOM characterdata node and compose the vtable */
 dom_characterdata *_dom_characterdata_create(void)
@@ -148,7 +162,7 @@ dom_exception _dom_characterdata_set_data(struct dom_characterdata *cdata,
 	c->value = data;
 
 	success = true;
-	return _dom_dispatch_subtree_modified_event(doc, c->parent, &success);
+	return parent_modified(doc, c, &success);
 }
 
 /**
@@ -259,7 +273,7 @@ dom_exception _dom_characterdata_append_data(struct dom_characterdata *cdata,
 	c->value = temp;
 
 	success = true;
-	return _dom_dispatch_subtree_modified_event(doc, c->parent, &success);
+	return parent_modified(doc, c, &success);
 }
 
 /**
@@ -321,7 +335,7 @@ dom_exception _dom_characterdata_insert_data(struct dom_characterdata *cdata,
 	c->value = temp;
 
 	success = true;
-	return _dom_dispatch_subtree_modified_event(doc, c->parent, &success);
+	return parent_modified(doc, c, &success);
 }
 
 /**
@@ -389,7 +403,7 @@ dom_exception _dom_characterdata_delete_data(struct dom_characterdata *cdata,
 	c->value = temp;
 
 	success = true;
-	return _dom_dispatch_subtree_modified_event(doc, c->parent, &success);
+	return parent_modified(doc, c, &success);
 }
 
 /**
@@ -455,7 +469,7 @@ dom_exception _dom_characterdata_replace_data(struct dom_characterdata *cdata,
 	c->value = temp;
 
 	success = true;
-	return _dom_dispatch_subtree_modified_event(doc, c->parent, &success);
+	return parent_modified(doc, c, &success);
 }
 
 dom_exception _dom_characterdata_get_text_content(dom_node_internal *node,

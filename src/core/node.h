@@ -73,6 +73,15 @@ struct dom_node_internal {
 
 	struct dom_user_data *user_data;	/**< User data list */
 
+	void *script_object;	/**< Object of the script engine */
+	void *box;		/**< Box of the layout */
+	uint32_t changed;	/**< When the node or its content changed */
+	uint32_t slot_time;	/**< When \a slot was found */
+	dom_node_internal *shadow;	/**< Shadow root of an element. The
+					 * element owns a reference. */
+	dom_node_internal *host;	/**< Element of a shadow root */
+	dom_node_internal *slot;	/**< Slot that shows the node */
+
 	struct list_entry pending_list; /**< The document delete pending list */
 
 	dom_event_target_internal eti;	/**< The EventTarget interface */
@@ -86,6 +95,9 @@ dom_exception _dom_node_initialise(struct dom_node_internal *node,
 		dom_string *namespace, dom_string *prefix);
 
 void _dom_node_finalise(dom_node_internal *node);
+
+/** Time of the last change of any tree, for the slots that nodes keep */
+extern uint32_t _dom_slot_time;
 
 bool _dom_node_readonly_owner(const dom_node_internal *node);
 bool _dom_node_readonly(const dom_node_internal *node);

@@ -21,6 +21,10 @@ typedef struct dom_xml_parser dom_xml_parser;
 dom_xml_parser *dom_xml_parser_create(const char *enc, const char *int_enc,
 		dom_msg msg, void *mctx, dom_document **document);
 
+/* Create an XML parser instance that fills an existing document */
+dom_xml_parser *dom_xml_parser_create_for_document(const char *enc,
+		dom_msg msg, void *mctx, dom_document *document);
+
 /* Destroy an XML parser instance */
 void dom_xml_parser_destroy(dom_xml_parser *parser);
 

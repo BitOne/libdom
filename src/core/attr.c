@@ -13,6 +13,7 @@
 
 #include <dom/core/attr.h>
 #include <dom/core/document.h>
+#include <dom/core/script.h>
 #include <dom/core/node.h>
 #include <dom/core/string.h>
 
@@ -457,85 +458,14 @@ dom_exception _dom_attr_get_value(struct dom_attr *attr,
 		dom_string **result)
 {
 	struct dom_node_internal *a = (struct dom_node_internal *) attr;
-	struct dom_node_internal *c;
-	dom_string *value, *temp;
-	dom_exception err;
-        
-	/* Attempt to shortcut for a single text node child with value */
-	if ((a->first_child != NULL) && 
-	    (a->first_child == a->last_child) &&
-	    (a->first_child->type == DOM_TEXT_NODE) &&
-	    (a->first_child->value != NULL)) {
-		*result = dom_string_ref(a->first_child->value);
-		return DOM_NO_ERR;
-	}
-	
-	err = dom_string_create(NULL, 0, &value);
-	if (err != DOM_NO_ERR) {
-		return err;
-	}
 
-	/* Force unknown types to strings, if necessary */
-	if (attr->type == DOM_ATTR_UNSET && a->first_child != NULL) {
-		attr->type = DOM_ATTR_STRING;
-	}
-
-	/* If this attribute node is not a string one, we just return an empty
-	 * string */
-	if (attr->type != DOM_ATTR_STRING) {
-		*result = value;
+	/* The value is kept in the node itself, there is no text child */
+	if (attr->type == DOM_ATTR_STRING && a->value != NULL) {
+		*result = dom_string_ref(a->value);
 		return DOM_NO_ERR;
 	}
 
-	/* Traverse children, building a string representation as we go */
-	for (c = a->first_child; c != NULL; c = c->next) {
-		if (c->type == DOM_TEXT_NODE && c->value != NULL) {
-			/* Append to existing value */
-			err = dom_string_concat(value, c->value, &temp);
-			if (err != DOM_NO_ERR) {
-				dom_string_unref(value);
-				return err;
-			}
-
-			/* Finished with previous value */
-			dom_string_unref(value);
-
-			/* Claim new value */
-			value = temp;
-		} else if (c->type == DOM_ENTITY_REFERENCE_NODE) {
-			dom_string *tr;
-
-			/* Get textual representation of entity */
-			err = _dom_entity_reference_get_textual_representation(
-					(struct dom_entity_reference *) c,
-					&tr);
-			if (err != DOM_NO_ERR) {
-				dom_string_unref(value);
-				return err;
-			}
-
-			/* Append to existing value */
-			err = dom_string_concat(value, tr, &temp);
-			if (err != DOM_NO_ERR) {
-				dom_string_unref(tr);
-				dom_string_unref(value);
-				return err;
-			}
-
-			/* No int32_ter need textual representation */
-			dom_string_unref(tr);
-
-			/* Finished with previous value */
-			dom_string_unref(value);
-
-			/* Claim new value */
-			value = temp;
-		}
-	}
-
-	*result = value;
-
-	return DOM_NO_ERR;
+	return dom_string_create(NULL, 0, result);
 }
 
 /**
@@ -550,8 +480,6 @@ dom_exception _dom_attr_set_value(struct dom_attr *attr,
 		dom_string *value)
 {
 	struct dom_node_internal *a = (struct dom_node_internal *) attr;
-	struct dom_node_internal *c, *d;
-	struct dom_text *text;
 	dom_exception err;
 	dom_string *name = NULL;
 	dom_string *parsed = NULL;
@@ -572,37 +500,23 @@ dom_exception _dom_attr_set_value(struct dom_attr *attr,
 	if (err != DOM_NO_ERR)
 		return err;
 	
-	err = dom_element_parse_attribute(a->parent, name, value, &parsed);
+	if (a->parent != NULL)
+		err = dom_element_parse_attribute(a->parent, name, value,
+				&parsed);
+	else
+		parsed = dom_string_ref(value);
 	dom_string_unref(name);
 	if (err != DOM_NO_ERR) {
 		return err;
 	}
 
-	/* Create text node containing new value */
-	err = dom_document_create_text_node(a->owner, parsed, &text);
-	dom_string_unref(parsed);
-	if (err != DOM_NO_ERR)
-		return err;
-	
-	/* Destroy children of this node */
-	for (c = a->first_child; c != NULL; c = d) {
-		d = c->next;
-
-		/* Detach child */
-		c->parent = NULL;
-
-		/* Detach from sibling list */
-		c->previous = NULL;
-		c->next = NULL;
-
-		dom_node_try_destroy(c);
-	}
-
-	/* And insert the text node as the value */
-	((struct dom_node_internal *) text)->parent = a;
-	a->first_child = a->last_child = (struct dom_node_internal *) text;
-	dom_node_unref(text);
-	dom_node_remove_pending(text);
+	dom_string_unref(a->value);
+	a->value = parsed;
+	if (_dom_is_id(a->name))
+		_dom_id_time++;
+	if (dom_string_byte_length(a->name) == 4 &&
+			memcmp(dom_string_data(a->name), "name", 4) == 0)
+		dom_script_note_name(DOM_SCRIPT_NAMES, parsed);
 
 	/* Now the attribute node is specified */
 	attr->specified = true;
@@ -677,6 +591,14 @@ dom_exception _dom_attr_get_node_value(dom_node_internal *node,
 	dom_attr *attr = (dom_attr *) node;
 
 	return _dom_attr_get_value(attr, result);
+}
+
+/* Overload function of Node, please refer node.c for the detail of this
+ * function. */
+dom_exception _dom_attr_set_text_content(dom_node_internal *node,
+		dom_string *content)
+{
+	return _dom_attr_set_value((dom_attr *) node, content);
 }
 
 /* Overload function of Node, please refer node.c for the detail of this 

@@ -45,6 +45,33 @@ typedef struct dom_string_internal {
 	enum dom_string_type type;	/**< String type */
 } dom_string_internal;
 
+/** Number of names that are remembered, a power of two */
+#define KNOWN_NAMES 512
+
+/** Longest name that is remembered */
+#define KNOWN_LENGTH 32
+
+/** Interned strings that were made lately, each with a reference */
+static dom_string_internal *known_names[KNOWN_NAMES];
+
+/** Free the text of a string when it has its own memory. */
+static void free_text(dom_string_internal *istr)
+{
+	if (istr->data.cdata.ptr != (uint8_t *) (istr + 1))
+		free(istr->data.cdata.ptr);
+}
+
+/** Get the place of a name in the table of known names. */
+static dom_string_internal **known_place(const uint8_t *s, size_t len)
+{
+	uint32_t hash = len;
+
+	while (len-- > 0)
+		hash = hash * 33 + *s++;
+
+	return &known_names[(hash ^ (hash >> 11)) & (KNOWN_NAMES - 1)];
+}
+
 /**
  * Empty string, for comparisons against NULL
  */
@@ -64,7 +91,7 @@ void dom_string_destroy(dom_string *str)
 			lwc_string_unref(istr->data.intern);
 			break;
 		case DOM_STRING_CDATA:
-			free(istr->data.cdata.ptr);
+			free_text(istr);
 			break;
 		}
 
@@ -96,15 +123,11 @@ dom_exception dom_string_create(const uint8_t *ptr, size_t len,
 		len = 0;
 	}
 
-	ret = malloc(sizeof(*ret));
+	ret = malloc(sizeof(*ret) + len + 1);
 	if (ret == NULL)
 		return DOM_NO_MEM_ERR;
 
-	ret->data.cdata.ptr = malloc(len + 1);
-	if (ret->data.cdata.ptr == NULL) {
-		free(ret);
-		return DOM_NO_MEM_ERR;
-	}
+	ret->data.cdata.ptr = (uint8_t *) (ret + 1);
 
 	memcpy(ret->data.cdata.ptr, ptr, len);
 	ret->data.cdata.ptr[len] = '\0';
@@ -137,11 +160,22 @@ dom_exception dom_string_create(const uint8_t *ptr, size_t len,
 dom_exception dom_string_create_interned(const uint8_t *ptr, size_t len, 
 		dom_string **str)
 {
-	dom_string_internal *ret;
+	dom_string_internal *ret, **known = NULL;
 
 	if (ptr == NULL || len == 0) {
 		ptr = (const uint8_t *) "";
 		len = 0;
+	}
+
+	if (len <= KNOWN_LENGTH) {
+		known = known_place(ptr, len);
+		ret = *known;
+		if (ret != NULL && lwc_string_length(ret->data.intern) == len &&
+				memcmp(lwc_string_data(ret->data.intern), ptr,
+						len) == 0) {
+			*str = dom_string_ref((dom_string *) ret);
+			return DOM_NO_ERR;
+		}
 	}
 
 	ret = malloc(sizeof(*ret));
@@ -159,6 +193,13 @@ dom_exception dom_string_create_interned(const uint8_t *ptr, size_t len,
 	ret->type = DOM_STRING_INTERNED;
 
 	*str = (dom_string *)ret;
+
+	if (known != NULL) {
+		if (*known != NULL)
+			dom_string_unref((dom_string *) *known);
+		*known = ret;
+		ret->base.refcnt++;
+	}
 
 	return DOM_NO_ERR;
 }
@@ -185,7 +226,7 @@ dom_exception dom_string_intern(dom_string *str,
 			return _dom_exception_from_lwc_error(lerr);
 		}
 
-		free(istr->data.cdata.ptr);
+		free_text(istr);
 
 		istr->data.intern = ret;
 
@@ -195,6 +236,20 @@ dom_exception dom_string_intern(dom_string *str,
 	*lwcstr = lwc_string_ref(istr->data.intern);
 
 	return DOM_NO_ERR;
+}
+
+/* exported function documented in core/string.h */
+bool _dom_string_has_text(const dom_string *str, const char *s, size_t len)
+{
+	const dom_string_internal *istr = (const void *) str;
+
+	if (istr->type == DOM_STRING_INTERNED)
+		return lwc_string_length(istr->data.intern) == len &&
+				memcmp(lwc_string_data(istr->data.intern), s,
+				len) == 0;
+
+	return istr->data.cdata.len == len &&
+			memcmp(istr->data.cdata.ptr, s, len) == 0;
 }
 
 /**
@@ -209,6 +264,9 @@ bool dom_string_isequal(const dom_string *s1, const dom_string *s2)
 	size_t len;
 	const dom_string_internal *is1 = (void *) s1;
 	const dom_string_internal *is2 = (void *) s2;
+
+	if (s1 == s2)
+		return true;
 
 	if (s1 == NULL)
 		is1 = &empty_string;
@@ -932,14 +990,14 @@ dom_string_toupper(dom_string *source, bool ascii_only, dom_string **upper)
 {
 	const uint8_t *orig_s = (const uint8_t *) dom_string_data(source);
 	const size_t nbytes = dom_string_byte_length(source);
-	uint8_t *copy_s;
+	uint8_t *copy_s, small[KNOWN_LENGTH];
 	size_t index = 0;
 	dom_exception exc;
 	
 	if (ascii_only == false)
 		return DOM_NOT_SUPPORTED_ERR;
 	
-	copy_s = malloc(nbytes);
+	copy_s = nbytes <= sizeof(small) ? small : malloc(nbytes);
 	if (copy_s == NULL)
 		return DOM_NO_MEM_ERR;
 	memcpy(copy_s, orig_s, nbytes);
@@ -958,7 +1016,8 @@ dom_string_toupper(dom_string *source, bool ascii_only, dom_string **upper)
 		exc = dom_string_create_interned(copy_s, nbytes, upper);
 	}
 	
-	free(copy_s);
+	if (copy_s != small)
+		free(copy_s);
 	
 	return exc;
 }
@@ -988,6 +1047,14 @@ dom_string_tolower(dom_string *source, bool ascii_only, dom_string **lower)
 		const size_t nbytes = dom_string_byte_length(source);
 		size_t index = 0;
 		uint8_t *copy_s;
+
+		while (index < nbytes && (orig_s[index] < 'A' ||
+				orig_s[index] > 'Z'))
+			index++;
+		if (index == nbytes) {
+			*lower = dom_string_ref(source);
+			return DOM_NO_ERR;
+		}
 
 		copy_s = malloc(nbytes);
 		if (copy_s == NULL)

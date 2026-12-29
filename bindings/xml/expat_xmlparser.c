@@ -33,6 +33,52 @@ struct dom_xml_parser {
 
 /* Binding functions */
 
+/** Split a name of expat: namespace, local name, prefix, one on each line. */
+static dom_exception
+split_name(const XML_Char *name, dom_string **namespace, dom_string **qname)
+{
+	const XML_Char *local = strchr(name, '\n'), *prefix;
+	dom_exception err;
+	size_t local_len, prefix_len;
+	char *both;
+
+	*namespace = NULL;
+	*qname = NULL;
+	if (local == NULL)
+		return dom_string_create_interned((const uint8_t *)name,
+				strlen(name), qname);
+	err = dom_string_create_interned((const uint8_t *)name, local - name,
+			namespace);
+	if (err != DOM_NO_ERR)
+		return err;
+	local++;
+	prefix = strchr(local, '\n');
+	if (prefix == NULL) {
+		err = dom_string_create_interned((const uint8_t *)local,
+				strlen(local), qname);
+	} else {
+		local_len = prefix - local;
+		prefix++;
+		prefix_len = strlen(prefix);
+		both = malloc(prefix_len + 1 + local_len);
+		if (both == NULL) {
+			err = DOM_NO_MEM_ERR;
+		} else {
+			memcpy(both, prefix, prefix_len);
+			both[prefix_len] = ':';
+			memcpy(both + prefix_len + 1, local, local_len);
+			err = dom_string_create_interned((uint8_t *)both,
+					prefix_len + 1 + local_len, qname);
+			free(both);
+		}
+	}
+	if (err != DOM_NO_ERR) {
+		dom_string_unref(*namespace);
+		*namespace = NULL;
+	}
+	return err;
+}
+
 static void
 expat_xmlparser_start_element_handler(void *_parser,
 				      const XML_Char *name,
@@ -43,30 +89,13 @@ expat_xmlparser_start_element_handler(void *_parser,
 	dom_element *elem, *ins_elem;
 	dom_string *tag_name;
 	dom_string *namespace = NULL;
-	const XML_Char *ns_sep = strchr(name, '\n');
 
 	assert(parser->current);
 
-	if (ns_sep != NULL) {
-		err = dom_string_create_interned((const uint8_t *)name,
-						 ns_sep - name,
-						 &namespace);
-		if (err != DOM_NO_ERR) {
-			parser->msg(DOM_MSG_CRITICAL, parser->mctx,
-				    "No memory for namespace name");
-			return;
-		}
-		name = ns_sep + 1;
-	}
-
-	err = dom_string_create_interned((const uint8_t *)name,
-					 strlen(name),
-					 &tag_name);
+	err = split_name(name, &namespace, &tag_name);
 	if (err != DOM_NO_ERR) {
 		parser->msg(DOM_MSG_CRITICAL, parser->mctx,
 			    "No memory for tag name");
-		if (namespace != NULL)
-			dom_string_unref(namespace);
 		return;
 	}
 
@@ -92,31 +121,10 @@ expat_xmlparser_start_element_handler(void *_parser,
 	/* Add attributes to the element */
 	while (*atts) {
 		dom_string *key, *value;
-		ns_sep = strchr(*atts, '\n');
-		if (ns_sep != NULL) {
-			err = dom_string_create_interned((const uint8_t *)(*atts),
-							 ns_sep - (*atts),
-							 &namespace);
-			if (err != DOM_NO_ERR) {
-				parser->msg(DOM_MSG_CRITICAL, parser->mctx,
-					    "No memory for attr namespace");
-				dom_node_unref(elem);
-				return;
-			}
-		} else
-			namespace = NULL;
-		if (ns_sep == NULL)
-			err = dom_string_create_interned((const uint8_t *)(*atts),
-							 strlen(*atts), &key);
-		else
-			err = dom_string_create_interned((const uint8_t *)(ns_sep + 1),
-							 strlen(ns_sep + 1),
-							 &key);
+		err = split_name(*atts, &namespace, &key);
 		if (err != DOM_NO_ERR) {
 			parser->msg(DOM_MSG_CRITICAL, parser->mctx,
 				    "No memory for attribute name");
-			if (namespace != NULL)
-				dom_string_unref(namespace);
 			dom_node_unref(elem);
 			return;
 		}
@@ -416,26 +424,46 @@ expat_xmlparser_unknown_data_handler(void *_parser,
 	UNUSED(s);
 	UNUSED(len);
 }
+
+static void
+expat_xmlparser_pi_handler(void *_parser, const XML_Char *target,
+			   const XML_Char *data)
+{
+	dom_xml_parser *parser = _parser;
+	dom_processing_instruction *pi = NULL;
+	dom_string *t = NULL, *d = NULL;
+	dom_node *inserted = NULL;
+
+	if (dom_string_create((const uint8_t *)target, strlen(target), &t) ==
+			DOM_NO_ERR && dom_string_create((const uint8_t *)data,
+			strlen(data), &d) == DOM_NO_ERR &&
+			dom_document_create_processing_instruction(parser->doc,
+			t, d, &pi) == DOM_NO_ERR &&
+			dom_node_append_child(parser->current, pi,
+			&inserted) == DOM_NO_ERR)
+		dom_node_unref(inserted);
+	if (pi != NULL)
+		dom_node_unref(pi);
+	if (d != NULL)
+		dom_string_unref(d);
+	if (t != NULL)
+		dom_string_unref(t);
+}
+
 /**
- * Create an XML parser instance
+ * Create an XML parser instance that fills an existing document
  *
  * \param enc      Source charset, or NULL
- * \param int_enc  Desired charset of document buffer (UTF-8 or UTF-16)
  * \param msg      Informational message function
  * \param mctx     Pointer to client-specific private data
- * \param document DOM Document
+ * \param document Empty DOM Document
  * \return Pointer to instance, or NULL on memory exhaustion
- *
- * int_enc is ignored due to it being made of bees.
  */
 dom_xml_parser *
-dom_xml_parser_create(const char *enc, const char *int_enc,
-		      dom_msg msg, void *mctx, dom_document **document)
+dom_xml_parser_create_for_document(const char *enc, dom_msg msg, void *mctx,
+		dom_document *document)
 {
 	dom_xml_parser *parser;
-	dom_exception err;
-
-	UNUSED(int_enc);
 
 	parser = calloc(1, sizeof(*parser));
 	if (parser == NULL) {
@@ -454,28 +482,10 @@ dom_xml_parser_create(const char *enc, const char *int_enc,
 		return NULL;
 	}
 
-	parser->doc = NULL;
-
-	err = dom_implementation_create_document(
-		DOM_IMPLEMENTATION_XML,
-		/* namespace */ NULL,
-		/* qname */ NULL,
-		/* doctype */ NULL,
-		NULL,
-		NULL,
-		document);
-
-	if (err != DOM_NO_ERR) {
-		parser->msg(DOM_MSG_CRITICAL, parser->mctx,
-			    "Failed creating document");
-		XML_ParserFree(parser->parser);
-		free(parser);
-		return NULL;
-	}
-
-	parser->doc = (dom_document *) dom_node_ref(*document);
+	parser->doc = (dom_document *) dom_node_ref(document);
 
 	XML_SetUserData(parser->parser, parser);
+	XML_SetReturnNSTriplet(parser->parser, 1);
 
 	XML_SetElementHandler(parser->parser,
 			      expat_xmlparser_start_element_handler,
@@ -497,6 +507,9 @@ dom_xml_parser_create(const char *enc, const char *int_enc,
 	XML_SetCommentHandler(parser->parser,
 			      expat_xmlparser_comment_handler);
 
+	XML_SetProcessingInstructionHandler(parser->parser,
+			expat_xmlparser_pi_handler);
+
 	XML_SetStartDoctypeDeclHandler(parser->parser,
 				       expat_xmlparser_start_doctype_decl_handler);
 
@@ -506,6 +519,50 @@ dom_xml_parser_create(const char *enc, const char *int_enc,
 	parser->current = dom_node_ref(parser->doc);
 
 	parser->is_cdata = false;
+
+	return parser;
+}
+
+/**
+ * Create an XML parser instance
+ *
+ * \param enc      Source charset, or NULL
+ * \param int_enc  Desired charset of document buffer (UTF-8 or UTF-16)
+ * \param msg      Informational message function
+ * \param mctx     Pointer to client-specific private data
+ * \param document DOM Document
+ * \return Pointer to instance, or NULL on memory exhaustion
+ *
+ * int_enc is ignored due to it being made of bees.
+ */
+dom_xml_parser *
+dom_xml_parser_create(const char *enc, const char *int_enc,
+		      dom_msg msg, void *mctx, dom_document **document)
+{
+	dom_xml_parser *parser;
+	dom_exception err;
+
+	UNUSED(int_enc);
+
+	err = dom_implementation_create_document(
+		DOM_IMPLEMENTATION_XML,
+		/* namespace */ NULL,
+		/* qname */ NULL,
+		/* doctype */ NULL,
+		NULL,
+		NULL,
+		document);
+
+	if (err != DOM_NO_ERR) {
+		msg(DOM_MSG_CRITICAL, mctx, "Failed creating document");
+		return NULL;
+	}
+
+	parser = dom_xml_parser_create_for_document(enc, msg, mctx, *document);
+	if (parser == NULL) {
+		dom_node_unref(*document);
+		*document = NULL;
+	}
 
 	return parser;
 }

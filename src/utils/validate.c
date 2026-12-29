@@ -19,179 +19,78 @@
 #include <parserutils/charset/utf8.h>
 
 /* An combination of various tests */
-static bool is_first_char(uint32_t ch);
-static bool is_name_char(uint32_t ch);
-
-/* Test whether the character can be the first character of
- * a NCName. */
-static bool is_first_char(uint32_t ch)
+/** Whether a byte may never be in a name. */
+static bool ends_name(uint8_t c)
 {
-	/* Refer http://www.w3.org/TR/REC-xml/ for detail */
-	if (((ch >= 'a') && (ch <= 'z')) ||
-		((ch >= 'A') && (ch <= 'Z')) ||
-		(ch == '_') || (ch == ':') ||
-		((ch >= 0xC0) && (ch <= 0xD6)) ||
-		((ch >= 0xD8) && (ch <= 0xF6)) ||
-		((ch >= 0xF8) && (ch <= 0x2FF)) ||
-		((ch >= 0x370) && (ch <= 0x37D)) ||
-		((ch >= 0x37F) && (ch <= 0x1FFF)) ||
-		((ch >= 0x200C) && (ch <= 0x200D)) ||
-		((ch >= 0x2070) && (ch <= 0x218F)) ||
-		((ch >= 0x2C00) && (ch <= 0x2FEF)) ||
-		((ch >= 0x3001) && (ch <= 0xD7FF)) ||
-		((ch >= 0xF900) && (ch <= 0xFDCF)) ||
-		((ch >= 0xFDF0) && (ch <= 0xFFFD)) ||
-		((ch >= 0x10000) && (ch <= 0xEFFFF)))
-		return true;
-
-	if (is_letter(ch) || ch == (uint32_t) '_' || ch == (uint32_t) ':') {
-		return true;
-	} 
-
-	return false;
-}
-
-/* Test whether the character can be a part of a NCName */
-static bool is_name_char(uint32_t ch)
-{
-	/* Refer http://www.w3.org/TR/REC-xml/ for detail */
-	if (((ch >= 'a') && (ch <= 'z')) ||
-		((ch >= 'A') && (ch <= 'Z')) ||
-		((ch >= '0') && (ch <= '9')) || /* !start */
-		(ch == '_') || (ch == ':') ||
-		(ch == '-') || (ch == '.') || (ch == 0xB7) || /* !start */
-		((ch >= 0xC0) && (ch <= 0xD6)) ||
-		((ch >= 0xD8) && (ch <= 0xF6)) ||
-		((ch >= 0xF8) && (ch <= 0x2FF)) ||
-		((ch >= 0x300) && (ch <= 0x36F)) || /* !start */
-		((ch >= 0x370) && (ch <= 0x37D)) ||
-		((ch >= 0x37F) && (ch <= 0x1FFF)) ||
-		((ch >= 0x200C) && (ch <= 0x200D)) ||
-		((ch >= 0x203F) && (ch <= 0x2040)) || /* !start */
-		((ch >= 0x2070) && (ch <= 0x218F)) ||
-		((ch >= 0x2C00) && (ch <= 0x2FEF)) ||
-		((ch >= 0x3001) && (ch <= 0xD7FF)) ||
-		((ch >= 0xF900) && (ch <= 0xFDCF)) ||
-		((ch >= 0xFDF0) && (ch <= 0xFFFD)) ||
-		((ch >= 0x10000) && (ch <= 0xEFFFF)))
-		return true;
-
-	if (is_letter(ch) == true)
-		return true;
-	if (is_digit(ch) == true)
-		return true;
-	if (is_combining_char(ch) == true)
-		return true;
-	if (is_extender(ch) == true)
-		return true;
-
-	return false;
+	return c == 0 || c == ' ' || c == '\t' || c == '\n' || c == '\f' ||
+			c == '\r' || c == '/' || c == '>';
 }
 
 /**
- * Test whether the name is a valid one according XML 1.0 standard.
- * For the standard please refer:
+ * Test whether the name is a valid name of an element.
  *
- * http://www.w3.org/TR/2004/REC-xml-20040204/
+ * The rules are the ones of the DOM standard. A name that starts with a letter
+ * may have almost all characters, as the HTML parser makes such names.
  *
  * \param name  The name need to be tested
  * \return true if ::name is valid, false otherwise.
  */
 bool _dom_validate_name(dom_string *name)
 {
-	uint32_t ch;
-	size_t clen, slen;
-	parserutils_error err;
 	const uint8_t *s;
+	size_t i, size;
+	bool letter;
 
 	if (name == NULL)
 		return false;
-
-	slen = dom_string_length(name);
-	if (slen == 0)
-		return false;
-
 	s = (const uint8_t *) dom_string_data(name);
-	slen = dom_string_byte_length(name);
-	
-	err = parserutils_charset_utf8_to_ucs4(s, slen, &ch, &clen);
-	if (err != PARSERUTILS_OK) {
+	size = dom_string_byte_length(name);
+	if (size == 0)
 		return false;
-	}
-	
-	if (is_first_char(ch) == false)
+	letter = (s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z');
+	if (letter == false && s[0] != ':' && s[0] != '_' && s[0] < 0x80)
 		return false;
-	
-	s += clen;
-	slen -= clen;
-	
-	while (slen > 0) {
-		err = parserutils_charset_utf8_to_ucs4(s, slen, &ch, &clen);
-		if (err != PARSERUTILS_OK) {
+	for (i = 1; i < size; i++) {
+		if (letter ? ends_name(s[i]) : s[i] < 0x80 &&
+				!(s[i] >= 'a' && s[i] <= 'z') &&
+				!(s[i] >= 'A' && s[i] <= 'Z') &&
+				!(s[i] >= '0' && s[i] <= '9') &&
+				s[i] != '-' && s[i] != '.' && s[i] != ':' &&
+				s[i] != '_')
 			return false;
-		}
-
-		if (is_name_char(ch) == false)
-			return false;
-
-		s += clen;
-		slen -= clen;
 	}
-
 	return true;
 }
 
 /**
- * Validate whether the string is a legal NCName.
- * Refer http://www.w3.org/TR/REC-xml-names/ for detail.
+ * Test whether the name is a valid name of an attribute.
  *
- * \param str  The name to validate
+ * \param name  The name need to be tested
+ * \return true if ::name is valid, false otherwise.
+ */
+bool _dom_validate_attribute_name(dom_string *name)
+{
+	const uint8_t *s;
+	size_t i, size;
+
+	if (name == NULL)
+		return false;
+	s = (const uint8_t *) dom_string_data(name);
+	size = dom_string_byte_length(name);
+	for (i = 0; i < size; i++)
+		if (ends_name(s[i]) || (s[i] == '=' && i > 0))
+			return false;
+	return size > 0;
+}
+
+/**
+ * Test whether the name is a valid part of a name with a prefix.
+ *
+ * \param name  The name need to be tested
  * \return true if ::name is valid, false otherwise.
  */
 bool _dom_validate_ncname(dom_string *name)
 {
-	uint32_t ch;
-	size_t clen, slen;
-	parserutils_error err;
-	const uint8_t *s;
-
-	if (name == NULL)
-		return false;
-
-	slen = dom_string_length(name);
-	if (slen == 0)
-		return false;
-
-	s = (const uint8_t *) dom_string_data(name);
-	slen = dom_string_byte_length(name);
-	
-	err = parserutils_charset_utf8_to_ucs4(s, slen, &ch, &clen);
-	if (err != PARSERUTILS_OK) {
-		return false;
-	}
-	
-	if (is_letter(ch) == false && ch != (uint32_t) '_')
-		return false;
-	
-	s += clen;
-	slen -= clen;
-	
-	while (slen > 0) {
-		err = parserutils_charset_utf8_to_ucs4(s, slen, &ch, &clen);
-		if (err != PARSERUTILS_OK) {
-			return false;
-		}
-
-		if (is_name_char(ch) == false)
-			return false;
-
-		if (ch == (uint32_t) ':')
-			return false;
-
-		s += clen;
-		slen -= clen;
-	}
-
-	return true;
+	return _dom_validate_attribute_name(name);
 }
 
