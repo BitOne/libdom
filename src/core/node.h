@@ -76,7 +76,8 @@ struct dom_node_internal {
 	void *script_object;	/**< Object of the script engine */
 	void *box;		/**< Box of the layout */
 	uint32_t changed;	/**< When the node or its content changed */
-	uint32_t slot_time;	/**< When \a slot was found */
+	uint32_t slot_time;	/**< When \a slot was found. The kind of a
+					shadow root */
 	dom_node_internal *shadow;	/**< Shadow root of an element. The
 					 * element owns a reference. */
 	dom_node_internal *host;	/**< Element of a shadow root */

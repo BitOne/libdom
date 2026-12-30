@@ -80,6 +80,22 @@ struct dom_node *dom_script_host(struct dom_node *node);
 /** Make a fragment the shadow root of an element that has none. */
 void dom_script_set_shadow(struct dom_node *element, struct dom_node *root);
 
+/** How a shadow root works, bits */
+enum dom_script_shadow_kind {
+	DOM_SCRIPT_MANUAL_SLOTS = 1, /**< scripts give nodes their slot */
+	DOM_SCRIPT_DELEGATES_FOCUS = 2 /**< the element has the focus of what
+				is in the root */
+};
+
+/** Set how a shadow root works, bits of dom_script_shadow_kind. */
+void dom_script_set_shadow_kind(struct dom_node *root, unsigned int kind);
+
+/** Get how a shadow root works, bits of dom_script_shadow_kind. */
+unsigned int dom_script_shadow_kind(struct dom_node *root);
+
+/** Give a node its slot, or NULL, for a root with manual slots. */
+void dom_script_assign_slot(struct dom_node *node, struct dom_node *slot);
+
 /** Names that are noted when they are used first */
 enum dom_script_names {
 	DOM_SCRIPT_ELEMENTS, /**< names of elements */

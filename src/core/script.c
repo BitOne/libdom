@@ -179,6 +179,40 @@ static bool has_text(dom_node_internal *n, const char *name, size_t length,
 			dom_string_data(value), a) == 0);
 }
 
+/* exported function documented in dom/core/script.h */
+void dom_script_set_shadow_kind(struct dom_node *root, unsigned int kind)
+{
+	NODE(root)->slot_time = kind;
+}
+
+/* exported function documented in dom/core/script.h */
+unsigned int dom_script_shadow_kind(struct dom_node *root)
+{
+	return NODE(root)->slot_time;
+}
+
+/* exported function documented in dom/core/script.h */
+void dom_script_assign_slot(struct dom_node *node, struct dom_node *slot)
+{
+	NODE(node)->slot = NODE(slot);
+	NODE(node)->slot_time = 0;
+	_dom_slot_time++;
+	dom_script_change(node);
+	if (slot != NULL)
+		dom_script_change(slot);
+}
+
+/** Tell if a node, that may not exist any more, is a slot below another. */
+static bool has_slot(dom_node_internal *parent, const dom_node_internal *slot)
+{
+	dom_node_internal *n;
+
+	for (n = parent->first_child; n != NULL; n = n->next)
+		if ((n == slot && is_slot(n)) || has_slot(n, slot))
+			return true;
+	return false;
+}
+
 /** Find the first slot with a name below a node. */
 static dom_node_internal *find_slot(dom_node_internal *parent,
 		struct dom_string *name)
@@ -205,6 +239,9 @@ struct dom_node *dom_script_slot(struct dom_node *node)
 			n->type != DOM_TEXT_NODE &&
 			n->type != DOM_CDATA_SECTION_NODE))
 		return NULL;
+	if (host->shadow->slot_time & DOM_SCRIPT_MANUAL_SLOTS)
+		return n->slot != NULL && has_slot(host->shadow, n->slot) ?
+				(struct dom_node *)n->slot : NULL;
 	if (n->slot_time != _dom_slot_time) {
 		if (n->type == DOM_ELEMENT_NODE)
 			name = dom_script_attribute((struct dom_element *)n,
