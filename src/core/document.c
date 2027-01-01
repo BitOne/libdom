@@ -842,7 +842,20 @@ dom_exception _dom_document_get_elements_by_tag_name_ns(
 			result);
 }
 
-uint32_t _dom_id_time;
+/** Changes with the ids that share a place by their hash */
+static uint32_t id_time[DOM_FOUND_IDS];
+
+/** Changes when any id may have changed */
+static uint32_t all_ids_time;
+
+/* exported function documented in core/document.h */
+void _dom_id_changed(dom_string *id)
+{
+	if (id == NULL)
+		all_ids_time++;
+	else
+		id_time[dom_string_hash(id) % DOM_FOUND_IDS]++;
+}
 
 /* exported function documented in core/document.h */
 bool _dom_is_id(dom_string *name)
@@ -857,11 +870,8 @@ void _dom_note_ids(dom_node_internal *first, dom_node_internal *last)
 	dom_node_internal *node = first;
 
 	while (node != NULL) {
-		if (node->type == DOM_ELEMENT_NODE &&
-				_dom_element_has_id((dom_element *) node)) {
-			_dom_id_time++;
-			return;
-		}
+		if (node->type == DOM_ELEMENT_NODE)
+			_dom_element_note_ids((dom_element *) node);
 		if (node->first_child != NULL) {
 			node = node->first_child;
 			continue;
@@ -889,14 +899,15 @@ void _dom_note_ids(dom_node_internal *first, dom_node_internal *last)
 dom_exception _dom_document_get_element_by_id(dom_document *doc,
 		dom_string *id, dom_element **result)
 {
-	struct dom_found_id *found = &doc->found[dom_string_hash(id) %
-			DOM_FOUND_IDS];
+	uint32_t place = dom_string_hash(id) % DOM_FOUND_IDS;
+	struct dom_found_id *found = &doc->found[place];
 	dom_node_internal *root;
 	dom_exception err;
 
 	*result = NULL;
 
-	if (found->id != NULL && found->time == _dom_id_time &&
+	if (found->id != NULL && found->time ==
+			id_time[place] + all_ids_time &&
 			dom_string_isequal(found->id, id)) {
 		*result = found->element;
 		if (*result != NULL)
@@ -915,7 +926,7 @@ dom_exception _dom_document_get_element_by_id(dom_document *doc,
 			dom_string_unref(found->id);
 		found->id = dom_string_ref(id);
 		found->element = *result;
-		found->time = _dom_id_time;
+		found->time = id_time[place] + all_ids_time;
 	}
 
 	if (*result != NULL)

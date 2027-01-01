@@ -115,20 +115,21 @@ void _dom_element_set_owner(struct dom_element *element,
 }
 
 /* exported function documented in core/element.h */
-bool _dom_element_has_id(struct dom_element *ele)
+void _dom_element_note_ids(struct dom_element *ele)
 {
 	struct dom_attr_list *a = ele->attributes;
 
-	if (ele->id_name != NULL)
-		return true;
+	if (ele->id_name != NULL) {
+		_dom_id_changed(NULL);
+		return;
+	}
 	if (a == NULL)
-		return false;
+		return;
 	do {
 		if (_dom_is_id(a->name))
-			return true;
+			_dom_id_changed(((dom_node_internal *)a->attr)->value);
 		a = (struct dom_attr_list *)a->list.next;
 	} while (a != ele->attributes);
-	return false;
 }
 
 /* exported function documented in core/element.h */
@@ -339,7 +340,7 @@ static void _dom_element_attr_list_node_unlink(dom_attr_list *n)
 
 	list_del(&n->list);
 	if (_dom_is_id(n->name))
-		_dom_id_time++;
+		_dom_id_changed(((dom_node_internal *)n->attr)->value);
 }
 
 /**
@@ -528,7 +529,7 @@ static dom_attr_list * _dom_element_attr_list_node_create(dom_attr *attr,
 	}
 
 	if (_dom_is_id(name))
-		_dom_id_time++;
+		_dom_id_changed(a->value);
 
 	return new_list_node;
 }
@@ -2391,7 +2392,7 @@ dom_exception _dom_element_set_id_attr(struct dom_element *element,
 	
 	dom_attr_list *match;
 
-	_dom_id_time++;
+	_dom_id_changed(NULL);
 
 	/* Ensure element can be written to */
 	if (_dom_node_readonly(&element->base))

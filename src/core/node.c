@@ -2249,7 +2249,7 @@ void _dom_node_replace(dom_node_internal *old,
 	dom_node_internal *n;
 
 	_dom_slot_time++;
-	_dom_id_time++;
+	_dom_id_changed(NULL);
 	if (replacement->type == DOM_DOCUMENT_FRAGMENT_NODE) {
 		first = replacement->first_child;
 		last = replacement->last_child;

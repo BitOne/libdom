@@ -43,7 +43,7 @@ struct dom_found_id {
 };
 
 /** Number of elements found by id that are remembered */
-#define DOM_FOUND_IDS 64
+#define DOM_FOUND_IDS 512
 
 /**
  * DOM document
@@ -294,8 +294,9 @@ void _dom_document_set_id_name(dom_document *doc, dom_string *name);
 
 #define _dom_document_get_id_name(d) (d->id_name)
 
-/** Changes when an element with an id may come, go or get another id */
-extern uint32_t _dom_id_time;
+/** Note that an element with an id may have come, gone or got another id.
+ * Without an id all of them count as changed. */
+void _dom_id_changed(dom_string *id);
 
 /** Whether a string is the name of the id attribute. */
 bool _dom_is_id(dom_string *name);

@@ -240,8 +240,8 @@ dom_exception _dom_element_copy_internal(dom_element *old,
 #define dom_element_copy_internal(o, n) _dom_element_copy_internal( \
 		(dom_element *) (o), (dom_element *) (n))
 
-/** Whether an element has an id, or may have one. */
-bool _dom_element_has_id(struct dom_element *ele);
+/** Note that the ids of an element may have come, gone or changed. */
+void _dom_element_note_ids(struct dom_element *ele);
 
 /**
  * Tell if an element has an id.

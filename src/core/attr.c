@@ -510,10 +510,13 @@ dom_exception _dom_attr_set_value(struct dom_attr *attr,
 		return err;
 	}
 
+	if (_dom_is_id(a->name)) {
+		if (a->value != NULL)
+			_dom_id_changed(a->value);
+		_dom_id_changed(parsed);
+	}
 	dom_string_unref(a->value);
 	a->value = parsed;
-	if (_dom_is_id(a->name))
-		_dom_id_time++;
 	if (dom_string_byte_length(a->name) == 4 &&
 			memcmp(dom_string_data(a->name), "name", 4) == 0)
 		dom_script_note_name(DOM_SCRIPT_NAMES, parsed);
