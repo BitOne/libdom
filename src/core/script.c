@@ -394,6 +394,18 @@ uint32_t dom_script_changed(struct dom_node *node)
 }
 
 /* exported function documented in dom/core/script.h */
+void dom_script_set_plain(struct dom_node *node)
+{
+	NODE(node)->plain = now + 1;
+}
+
+/* exported function documented in dom/core/script.h */
+bool dom_script_is_plain(struct dom_node *node)
+{
+	return NODE(node)->changed < NODE(node)->plain;
+}
+
+/* exported function documented in dom/core/script.h */
 uint32_t dom_script_time(void)
 {
 	return now;

@@ -202,6 +202,7 @@ dom_exception _dom_node_initialise(dom_node_internal *node,
 	node->script_object = NULL;
 	node->box = NULL;
 	node->changed = 0;
+	node->plain = 0;
 	node->slot_time = 0;
 	node->shadow = NULL;
 	node->host = NULL;
@@ -1909,6 +1910,7 @@ dom_exception _dom_node_copy_internal(dom_node_internal *old,
 	new->script_object = NULL;
 	new->box = NULL;
 	new->changed = 0;
+	new->plain = 0;
 	new->slot_time = 0;
 	new->shadow = NULL;
 	new->host = NULL;

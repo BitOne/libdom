@@ -178,6 +178,15 @@ void dom_script_set_attribute_change(
 /** Get the time of the last change of a node or its content. */
 uint32_t dom_script_changed(struct dom_node *node);
 
+/** Note that a walk found nothing of interest in a node and below it. */
+void dom_script_set_plain(struct dom_node *node);
+
+/**
+ * Tell if a node and all below it are as they were when
+ * dom_script_set_plain() was called for the node.
+ */
+bool dom_script_is_plain(struct dom_node *node);
+
 /** Get the time, which goes forward with each change of any node. */
 uint32_t dom_script_time(void);
 
