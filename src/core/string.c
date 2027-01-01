@@ -456,6 +456,10 @@ uint32_t dom_string_index(dom_string *str, uint32_t chr)
 	s = (const uint8_t *) dom_string_data(str);
 	slen = dom_string_byte_length(str);
 
+	/* No other character holds the byte of an ASCII one */
+	if (chr < 0x80 && memchr(s, chr, slen) == NULL)
+		return (uint32_t) -1;
+
 	index = 0;
 
 	while (slen > 0) {

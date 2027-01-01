@@ -200,7 +200,10 @@ dom_exception _dom_event_get_cancelable(dom_event *evt, bool *cancelable)
 }
 
 /**
- * Get the event's generation timestamp 
+ * Get the event's generation timestamp
+ *
+ * The time is read when it is first asked for. Most events are changes of the
+ * document, nothing looks at their time and reading the clock can be slow.
  *
  * \param evt        The Event object
  * \param timestamp  The returned value
@@ -208,6 +211,8 @@ dom_exception _dom_event_get_cancelable(dom_event *evt, bool *cancelable)
  */
 dom_exception _dom_event_get_timestamp(dom_event *evt, unsigned int *timestamp)
 {
+	if (evt->timestamp == 0)
+		evt->timestamp = time(NULL);
 	*timestamp = evt->timestamp;
 	return DOM_NO_ERR;
 }
@@ -253,8 +258,6 @@ dom_exception _dom_event_init(dom_event *evt, dom_string *type,
 	evt->bubble = bubble;
 	evt->cancelable = cancelable;
 	evt->is_initialised = true;
-
-	evt->timestamp = time(NULL);
 
 	return DOM_NO_ERR;
 }
